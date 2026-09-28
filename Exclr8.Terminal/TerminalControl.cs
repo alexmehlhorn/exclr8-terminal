@@ -2260,12 +2260,14 @@ public class TerminalControl : Control, IDisposable
     private static async Task<string?> TryWriteClipboardImageBytesAsync(IAsyncDataTransfer transfer)
     {
         List<string>? seen = null;
+        var sawImageFormat = false;
         foreach (var item in transfer.Items)
         {
             foreach (var format in item.Formats)
             {
                 (seen ??= new List<string>()).Add(format.Identifier);
                 if (Array.IndexOf(s_clipboardImageIdentifiers, format.Identifier) < 0) continue;
+                sawImageFormat = true;
 
                 object? raw;
                 try { raw = await item.TryGetRawAsync(format); }
@@ -2282,8 +2284,12 @@ public class TerminalControl : Control, IDisposable
             }
         }
 
-        if (seen != null && seen.Count > 0)
-            TerminalLog.Trace($"[TerminalControl] clipboard had no decodable image bytes; formats present: {string.Join(", ", seen)}");
+        // Only interesting when the clipboard ADVERTISED an image format
+        // and we still couldn't decode it. A plain-text paste (the common
+        // case) used to log this on every Cmd+V — one 300-char line per
+        // paste in the host's log, forever.
+        if (sawImageFormat && seen != null && seen.Count > 0)
+            TerminalLog.Trace($"[TerminalControl] clipboard advertised an image format but no bytes decoded; formats present: {string.Join(", ", seen)}");
         return null;
     }
 
