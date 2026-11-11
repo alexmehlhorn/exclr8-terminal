@@ -767,8 +767,14 @@ public sealed class TerminalBuffer : IParserActions
         var cells = GetRowForRender(row);
         if (cells == null) return;
         int s = col, e = col;
-        while (s > 0           && IsWordChar(cells[s - 1])) s--;
-        while (e < Cols - 1    && IsWordChar(cells[e + 1])) e++;
+        // Bound by the ROW's length, not Cols: scrollback rows are stored
+        // trimmed, so cells past row.Length are implicit blanks (and a
+        // double-click out there selects just that cell).
+        if (col < cells.Length)
+        {
+            while (s > 0                  && IsWordChar(cells[s - 1])) s--;
+            while (e < cells.Length - 1   && IsWordChar(cells[e + 1])) e++;
+        }
         int abs = VisualToAbsRow(row);
         SetSelection(new TerminalSelection(abs, s, abs, e, SelectionMode.Word));
     }

@@ -620,10 +620,18 @@ public sealed class ScreenBuffer
 
     public void ClearScrollback() => Scrollback.Clear();
 
-    /// <summary>Push a row into scrollback. Returns the array that was
-    /// evicted from the ring (if the ring was at capacity) so callers
-    /// can reuse it as the new blank row, skipping an allocation on
-    /// steady-state scroll.</summary>
+    /// <summary>Push a row into scrollback. Returns an array the caller
+    /// may reuse as the new blank screen row (skipping an allocation),
+    /// or null when there is none.
+    /// <para>History rows are stored TRIMMED: trailing cells that are
+    /// indistinguishable from "nothing was ever written here" are not
+    /// kept. Scrollback dominates a terminal's memory (limit × cols ×
+    /// 24 bytes — 33 MB for a full 282-column history), and real output
+    /// is mostly far narrower than the window, so right-sizing each row
+    /// typically cuts that by well over half. Every consumer reads rows
+    /// by <c>row.Length</c>; cells past the end render as default
+    /// blanks. The full-width screen row is handed back for reuse, so
+    /// steady-state scrolling allocates only the right-sized copy.</para></summary>
     private TerminalCell[]? PushScrollback(TerminalCell[] row, bool wrapped = false)
     {
         if (ScrollbackLimit <= 0) return null;
@@ -633,9 +641,43 @@ public sealed class ScreenBuffer
         // always empty (no output yet) and shouldn't count as
         // scrollback the user can navigate into — it'd give them a
         // phantom screen of nothing above the first prompt.
-        if (IsBlankRow(row)) return null;
+        if (IsBlankRow(row)) return row;
         if (Scrollback.Capacity != ScrollbackLimit) Scrollback.Capacity = ScrollbackLimit;
-        return Scrollback.Add(row, wrapped);
+
+        int len = StorageLength(row);
+        if (len == row.Length)
+        {
+            // Full-width content: store the array itself and recycle
+            // whatever the ring evicted (the pre-trim behaviour).
+            return Scrollback.Add(row, wrapped);
+        }
+        var stored = new TerminalCell[len];
+        Array.Copy(row, stored, len);
+        Scrollback.Add(stored, wrapped);
+        return row;
+    }
+
+    /// <summary>Number of leading cells that must be kept for a history
+    /// row to render and copy identically: everything up to the last
+    /// cell that isn't a pristine blank. Stricter than
+    /// <see cref="TrimmedLength"/> (which also drops background-only
+    /// BCE padding for reflow) — a cell with ANY attribute, including
+    /// just a background colour, is content here. At least one cell is
+    /// kept so a stored row is never a zero-length array.</summary>
+    internal static int StorageLength(TerminalCell[] row)
+    {
+        int n = row.Length;
+        while (n > 1)
+        {
+            ref readonly var c = ref row[n - 1];
+            if (c.Rune != 0
+                || c.FgRgb != 0 || c.BgRgb != 0 || c.UnderlineRgb != 0
+                || c.HyperlinkId != 0 || c.FgIndex != 0 || c.BgIndex != 0
+                || c.Flags != 0 || c.Flags2 != 0 || c.UnderlineStyle != 0)
+                break;
+            n--;
+        }
+        return n;
     }
 
     /// <summary>Return either <paramref name="recycled"/> (cleared in
