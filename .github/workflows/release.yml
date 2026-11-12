@@ -3,9 +3,11 @@ name: Release to NuGet
 # Push a tag like `v1.0.1` to trigger a release. The workflow builds,
 # tests, packs the .nupkg + .snupkg, and pushes them to nuget.org.
 #
-# Required repo secret:
-#   NUGET_API_KEY  — generated at https://www.nuget.org/account/apikeys
-#                    Scope: Push (new packages) + Push (existing).
+# Auth is nuget.org Trusted Publishing (OIDC) — no long-lived API key.
+# One-time setup at https://www.nuget.org/account/trustedpublishing:
+#   Repository Owner: alexmehlhorn   Repository: exclr8-terminal
+#   Workflow File:    release.yml    Environment: (empty)
+# The nuget.org profile name comes from the NUGET_USER repo variable.
 on:
   push:
     tags:
@@ -14,6 +16,9 @@ on:
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # GitHub OIDC token for NuGet/login
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,9 +69,16 @@ jobs:
           name: nupkg
           path: artifacts/*
 
+      # Exchanged as late as possible: the temporary key lives 1 hour.
+      - name: NuGet login (OIDC -> temporary API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+
       - name: Push to NuGet
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           dotnet nuget push artifacts/*.nupkg \
             --api-key "$NUGET_API_KEY" \
